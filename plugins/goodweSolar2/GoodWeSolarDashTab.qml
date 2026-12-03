@@ -19,6 +19,7 @@ DashTabComponent {
     property string lastUpdated: ""
     property string inverterModel: "GoodWe Hybrid"
     property string inverterSerial: ""
+    property string inverterIp: ""
     property string workMode: "Normal"
 
     property int pvPowerW: 0
@@ -143,6 +144,7 @@ DashTabComponent {
             root.lastUpdated = data.last_updated ?? "";
             root.inverterModel = data.model && data.model.length > 0 && data.model !== "Unknown" && !data.model.startsWith("\u4757") ? data.model : "GoodWe Hybrid";
             root.inverterSerial = data.serial ?? "";
+            root.inverterIp = data.inverter_ip ?? "";
             root.workMode = data.work_mode ?? "Normal";
 
             root.pvPowerW = data.pv_power_w ?? 0;
@@ -326,9 +328,15 @@ DashTabComponent {
 
                         StyledText {
                             text: {
-                                if (!root.isOnline) return "Telemetry unreachable • poller daemon inactive";
+                                if (!root.isOnline) {
+                                    if (root.faultSummary && root.faultSummary !== "System Normal") {
+                                        return root.faultSummary;
+                                    }
+                                    return "Telemetry unreachable • searching LAN or poller inactive";
+                                }
                                 const parts = [];
                                 if (root.inverterModel) parts.push(root.inverterModel);
+                                if (root.inverterIp) parts.push(root.inverterIp);
                                 if (root.inverterSerial) parts.push(`S/N: ${root.inverterSerial}`);
                                 if (root.lastUpdated) parts.push(`Updated ${root.lastUpdated}`);
                                 return parts.join(" • ");

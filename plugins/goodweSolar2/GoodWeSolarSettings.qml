@@ -36,10 +36,25 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Monitors your GoodWe solar inverter locally via Modbus TCP (port 502). Requires the companion background poller daemon (poller.py)."
+        text: "Monitors your GoodWe solar inverter locally over LAN (Modbus TCP port 502 / UDP 8899) with automatic IP discovery when DHCP leases change."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
+    }
+
+    ToggleSetting {
+        settingKey: "autoManagePoller"
+        label: "Built-in Background Poller"
+        description: "Automatically launch and supervise the bundled poller.py collector when no external systemd service is running"
+        defaultValue: true
+    }
+
+    StringSetting {
+        settingKey: "inverterHost"
+        label: "Inverter IP / Host"
+        description: "Leave empty or set to 'auto' to automatically discover your GoodWe inverter on the local network"
+        placeholder: "auto"
+        defaultValue: ""
     }
 
     StringSetting {

@@ -32,6 +32,7 @@ PluginComponent {
     property string lastUpdated: ""
     property string inverterModel: "GoodWe"
     property string inverterSerial: ""
+    property string inverterIp: ""
     property string workMode: "Normal"
 
     property int pvPowerW: 0
@@ -166,6 +167,7 @@ PluginComponent {
             root.lastUpdated = data.last_updated ?? "";
             root.inverterModel = data.model ?? "GoodWe";
             root.inverterSerial = data.serial ?? "";
+            root.inverterIp = data.inverter_ip ?? "";
             root.workMode = data.work_mode ?? "Normal";
 
             root.pvPowerW = data.pv_power_w ?? 0;
@@ -636,7 +638,7 @@ PluginComponent {
                     spacing: Theme.spacingS
 
                     StyledText {
-                        text: `Serial: ${root.inverterSerial || "N/A"}`
+                        text: root.inverterIp ? `IP: ${root.inverterIp} • Serial: ${root.inverterSerial || "N/A"}` : `Serial: ${root.inverterSerial || "N/A"}`
                         font.pixelSize: Theme.fontSizeXSmall
                         color: Theme.surfaceVariantText
                     }
