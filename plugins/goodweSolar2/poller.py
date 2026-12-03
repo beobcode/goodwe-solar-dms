@@ -14,13 +14,13 @@ import json
 import logging
 import os
 import re
-import shutil
+import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
-import venv
 from pathlib import Path
 
 _xdg_cache = os.environ.get("XDG_CACHE_HOME")
@@ -35,7 +35,7 @@ logger = logging.getLogger("goodwe_poller")
 
 
 def _bootstrap_goodwe_env():
-    """Ensure 'goodwe' is importable, re-execing into an existing or managed venv if needed."""
+    """Ensure 'goodwe' is importable, re-execing into an existing local virtualenv if present."""
     try:
         import goodwe as _gw  # noqa: F401
         return
@@ -44,11 +44,11 @@ def _bootstrap_goodwe_env():
 
     if os.environ.get("_GOODWE_BOOTSTRAPPED") == "1":
         print(
-            "Error: 'goodwe' Python library is required. Install via 'pip install goodwe' "
-            "or run with '--auto-venv'.",
+            "Error: 'goodwe' Python library is required. Install 'python-goodwe' "
+            "or 'pip install goodwe' in a local .venv.",
             file=sys.stderr,
         )
-        sys.exit(1)
+        sys.exit(2)
 
     script_path = Path(__file__).resolve()
     candidates = [
@@ -73,32 +73,12 @@ def _bootstrap_goodwe_env():
             except Exception:
                 continue
 
-    auto_venv = ("--auto-venv" in sys.argv) or (os.environ.get("GOODWE_AUTO_VENV") == "1")
-    if auto_venv:
-        venv_dir = _cache_dir / "goodwe-solar-venv"
-        venv_py = venv_dir / "bin" / "python3"
-        venv_pip = venv_dir / "bin" / "pip"
-        try:
-            logger.info(f"Bootstrapping managed Python environment at {venv_dir}...")
-            venv_dir.parent.mkdir(parents=True, exist_ok=True)
-            if not venv_py.is_file():
-                venv.create(str(venv_dir), with_pip=True)
-            subprocess.run(
-                [str(venv_pip), "install", "--quiet", "--upgrade", "goodwe"],
-                check=True,
-                timeout=180,
-            )
-            os.environ["_GOODWE_BOOTSTRAPPED"] = "1"
-            os.execv(str(venv_py), [str(venv_py), *sys.argv])
-        except Exception as e:
-            logger.error(f"Automatic venv bootstrap failed: {e}")
-
     print(
-        "Error: 'goodwe' library is required. Install via 'pip install goodwe', "
-        "your distro package 'python-goodwe', or pass '--auto-venv'.",
+        "Error: 'goodwe' library is required. Install your distro package 'python-goodwe' "
+        "or create a virtualenv with 'pip install goodwe'.",
         file=sys.stderr,
     )
-    sys.exit(1)
+    sys.exit(2)
 
 
 _bootstrap_goodwe_env()
@@ -119,9 +99,11 @@ LOCK_FILE = os.environ.get("GOODWE_LOCK_FILE", str(_cache_dir / "goodwe_poller.l
 
 _SKIP_IFACE_PREFIXES = (
     "lo", "docker", "br-", "virbr", "veth", "wg", "tun", "tap",
-    "tailscale", "zt", "cni", "flannel", " cali", "podman", "vboxnet", "vmnet",
+    "tailscale", "zt", "cni", "flannel", "cali", "podman", "vboxnet", "vmnet",
 )
 
+_SIOCGIFADDR = 0x8915
+_SIOCGIFNETMASK = 0x891B
 _LOCK_HANDLE = None
 
 
@@ -205,57 +187,55 @@ def lookup_mac_for_ip(ip_str):
     return ""
 
 
+def _get_iface_ipv4_and_prefix(sock, ifname):
+    """Query interface IPv4 address and prefix length via Linux ioctl without external binaries."""
+    ifreq = struct.pack("256s", ifname[:15].encode("utf-8"))
+    ip_bytes = fcntl.ioctl(sock.fileno(), _SIOCGIFADDR, ifreq)[20:24]
+    mask_bytes = fcntl.ioctl(sock.fileno(), _SIOCGIFNETMASK, ifreq)[20:24]
+    ip_str = socket.inet_ntoa(ip_bytes)
+    mask_str = socket.inet_ntoa(mask_bytes)
+    prefix_len = ipaddress.IPv4Network(f"0.0.0.0/{mask_str}").prefixlen
+    return ip_str, prefix_len
+
+
 def detect_lan_subnets():
-    """Detect active private LAN IPv4 /24 subnets, ordered with default-route interface first."""
-    primary_ip = ""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("1.1.1.1", 80))
-            primary_ip = s.getsockname()[0]
-    except Exception:
-        pass
+    """Detect active private LAN IPv4 /24 subnets from /proc/net/route, default-route interface first."""
+    ordered_ifaces = []
+    route_path = Path("/proc/net/route")
+    if route_path.exists():
+        try:
+            for line in route_path.read_text().splitlines()[1:]:
+                cols = line.split()
+                if len(cols) < 8:
+                    continue
+                iface, dest_hex = cols[0], cols[1]
+                if _is_ignored_iface(iface):
+                    continue
+                if dest_hex == "00000000":
+                    if iface in ordered_ifaces:
+                        ordered_ifaces.remove(iface)
+                    ordered_ifaces.insert(0, iface)
+                elif iface not in ordered_ifaces:
+                    ordered_ifaces.append(iface)
+        except Exception:
+            pass
 
     networks = []
     seen = set()
-
-    def _add_ip_cidr(ip_str, prefix_len):
-        try:
-            addr = ipaddress.IPv4Address(ip_str)
-            if addr.is_loopback or addr.is_link_local:
-                return
-            eff_prefix = max(int(prefix_len), 24)
-            net = ipaddress.IPv4Network(f"{ip_str}/{eff_prefix}", strict=False)
-            if str(net) not in seen:
-                seen.add(str(net))
-                networks.append((net, ip_str))
-        except Exception:
-            pass
-
-    if primary_ip:
-        _add_ip_cidr(primary_ip, 24)
-
-    ip_bin = shutil.which("ip")
-    if ip_bin:
-        try:
-            proc = subprocess.run(
-                [ip_bin, "-4", "-j", "addr", "show", "up"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-            )
-            if proc.returncode == 0:
-                ifaces = json.loads(proc.stdout)
-                for iface in ifaces:
-                    ifname = iface.get("ifname", "")
-                    if _is_ignored_iface(ifname):
-                        continue
-                    for ainfo in iface.get("addr_info", []):
-                        local = ainfo.get("local")
-                        plen = ainfo.get("prefixlen", 24)
-                        if local:
-                            _add_ip_cidr(local, plen)
-        except Exception:
-            pass
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for iface in ordered_ifaces:
+            try:
+                ip_str, prefix_len = _get_iface_ipv4_and_prefix(sock, iface)
+                addr = ipaddress.IPv4Address(ip_str)
+                if addr.is_loopback or addr.is_link_local:
+                    continue
+                eff_prefix = max(int(prefix_len), 24)
+                net = ipaddress.IPv4Network(f"{ip_str}/{eff_prefix}", strict=False)
+                if str(net) not in seen:
+                    seen.add(str(net))
+                    networks.append((net, ip_str))
+            except Exception:
+                continue
 
     return networks
 
@@ -314,12 +294,11 @@ async def try_connect_inverter(ip_str, port, family=None, target_serial="", targ
 
 
 def _probe_udp_48899_broadcast(subnets, wait_sec=1.0):
-    """Send legacy WIFIKIT-214028-READ broadcast to LAN broadcast addresses."""
+    """Send legacy WIFIKIT-214028-READ broadcast to LAN subnet broadcast addresses."""
     discovered_ips = []
-    targets = set()
-    for net, _self_ip in subnets:
-        targets.add(str(net.broadcast_address))
-    targets.add("255.255.255.255")
+    targets = {str(net.broadcast_address) for net, _self_ip in subnets}
+    if not targets:
+        return discovered_ips
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -334,7 +313,6 @@ def _probe_udp_48899_broadcast(subnets, wait_sec=1.0):
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
             rem = max(0.05, deadline - time.monotonic())
-            import select
             rlist, _, _ = select.select([sock], [], [], rem)
             if not rlist:
                 break
@@ -360,7 +338,6 @@ async def _scan_tcp_open_hosts(ips, port, timeout=2.5, concurrency=128):
     """
     sem = asyncio.Semaphore(concurrency)
     open_ips = []
-    # Standard GoodWe Modbus/TCP read device info header (Unit 0xF7, FC 0x03, Reg 35000, Len 33)
     modbus_probe = bytes.fromhex("000100000006f70388b80021")
 
     async def _probe(ip_str):
@@ -437,7 +414,6 @@ async def discover_inverter(
     ports_to_try = [port] if port == goodwe.GOODWE_UDP_PORT else [port, goodwe.GOODWE_UDP_PORT]
     tried = set()
 
-    # Tier 1a: Explicit concrete host hint
     has_concrete_hint = bool(hint_host and hint_host.strip().lower() not in ("", "auto", "detect", "0.0.0.0"))
     if has_concrete_hint and not skip_hint:
         h = hint_host.strip()
@@ -448,7 +424,6 @@ async def discover_inverter(
             new_cache = save_endpoint_cache(h, port, inv, cache)
             return inv, h, port, new_cache
 
-    # Tier 1b: Cached last-known working IP
     if cached_ip and (cached_ip, cached_port) not in tried:
         tried.add((cached_ip, cached_port))
         inv = await try_connect_inverter(
@@ -459,7 +434,6 @@ async def discover_inverter(
             new_cache = save_endpoint_cache(cached_ip, cached_port, inv, cache)
             return inv, cached_ip, cached_port, new_cache
 
-    # Tier 2: Kernel ARP table (exact MAC match first, then active neighbors)
     arp_entries = read_arp_neighbors()
     if known_mac:
         for arp_ip, arp_mac, _dev in arp_entries:
@@ -489,7 +463,6 @@ async def discover_inverter(
                 new_cache = save_endpoint_cache(cand_ip, port, inv, cache)
                 return inv, cand_ip, port, new_cache
 
-    # Tier 3: Legacy WIFIKIT UDP 48899 subnet broadcast
     subnets = detect_lan_subnets()
     loop = asyncio.get_running_loop()
     bcast_ips = await loop.run_in_executor(None, _probe_udp_48899_broadcast, subnets, 0.9)
@@ -506,7 +479,6 @@ async def discover_inverter(
                 new_cache = save_endpoint_cache(cand_ip, p, inv, cache)
                 return inv, cand_ip, p, new_cache
 
-    # Tier 4: Full primary LAN /24 scan (TCP Modbus port 502 pre-filter, then UDP 8899 fallback)
     for net, self_ip in subnets:
         host_ips = [str(h) for h in net.hosts() if str(h) != self_ip]
         logger.info(f"Scanning subnet {net} ({len(host_ips)} hosts) on TCP port {port}...")
@@ -559,78 +531,6 @@ async def discover_inverter(
     return None, None, None, cache
 
 
-def maybe_upgrade_legacy_user_service(old_host):
-    """
-    If ~/.config/systemd/user/goodwe-solar.service has a stale hardcoded '--host <old_ip>'
-    or 'GOODWE_INVERTER_IP=<old_ip>', automatically update it to '--host auto' and daemon-reload
-    so future boots/restarts never revert to the stale IP.
-    """
-    if not old_host or old_host.lower() == "auto":
-        return
-    unit_path = Path.home() / ".config" / "systemd" / "user" / "goodwe-solar.service"
-    if not unit_path.is_file():
-        return
-    try:
-        content = unit_path.read_text()
-        updated = content
-        updated = re.sub(rf"(--host\s+){re.escape(old_host)}\b", r"\1auto", updated)
-        updated = re.sub(rf"(GOODWE_INVERTER_IP=){re.escape(old_host)}\b", r"\1auto", updated)
-        if updated != content:
-            unit_path.write_text(updated)
-            systemctl = shutil.which("systemctl")
-            if systemctl:
-                subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, timeout=5)
-            logger.info(f"Updated {unit_path} from hardcoded host '{old_host}' to 'auto'.")
-    except Exception as e:
-        logger.debug(f"Could not auto-update systemd user unit: {e}")
-
-
-def install_systemd_user_service(host, port, interval, output_file):
-    """Install/update and start ~/.config/systemd/user/goodwe-solar.service."""
-    unit_dir = Path.home() / ".config" / "systemd" / "user"
-    unit_dir.mkdir(parents=True, exist_ok=True)
-    unit_path = unit_dir / "goodwe-solar.service"
-
-    py_exec = Path(sys.executable).resolve()
-    script_path = Path(__file__).resolve()
-    work_dir = script_path.parent
-    eff_host = host if (host and host.strip()) else "auto"
-
-    cmd_parts = [
-        str(py_exec),
-        str(script_path),
-        "--host", eff_host,
-        "--port", str(port),
-        "--interval", str(interval),
-    ]
-    if output_file != DEFAULT_OUTPUT_FILE:
-        cmd_parts.extend(["--output", str(output_file)])
-
-    unit_text = (
-        "[Unit]\n"
-        "Description=GoodWe Solar Inverter Local Poller Daemon\n"
-        "After=network-online.target\n"
-        "Wants=network-online.target\n\n"
-        "[Service]\n"
-        "Type=simple\n"
-        f"WorkingDirectory={work_dir}\n"
-        f"ExecStart={' '.join(cmd_parts)}\n"
-        "Restart=always\n"
-        "RestartSec=5s\n\n"
-        "[Install]\n"
-        "WantedBy=default.target\n"
-    )
-    unit_path.write_text(unit_text)
-    logger.info(f"Wrote systemd user service: {unit_path}")
-
-    systemctl = shutil.which("systemctl")
-    if systemctl:
-        subprocess.run([systemctl, "--user", "daemon-reload"], check=True)
-        subprocess.run([systemctl, "--user", "enable", "--now", "goodwe-solar.service"], check=True)
-        subprocess.run([systemctl, "--user", "restart", "goodwe-solar.service"], check=True)
-        logger.info("Enabled and started goodwe-solar.service")
-
-
 def load_history(legacy_ui_history_path=None):
     """Load persistent daily history and power samples, migrating legacy history if needed."""
     p = Path(HISTORY_FILE)
@@ -643,7 +543,6 @@ def load_history(legacy_ui_history_path=None):
         except Exception:
             pass
 
-    # Seamless migration from legacy v1.0/v1.1 poller where raw 'days' lived in goodwe_solar_history.json
     cand_legacy = Path(legacy_ui_history_path) if legacy_ui_history_path else (_cache_dir / "goodwe_solar_history.json")
     if cand_legacy.exists():
         try:
@@ -739,8 +638,6 @@ def parse_inverter_data(inv, runtime, history, inverter_ip="", inverter_port=DEF
     ppv1 = clean_val(runtime.get("ppv1"), 0)
     ppv2 = clean_val(runtime.get("ppv2"), 0)
 
-    # In GoodWe Modbus: pbattery1 is negative when charging, positive when discharging.
-    # UI convention: positive indicates charging, negative indicates discharging.
     raw_pbattery = clean_val(runtime.get("pbattery1"), 0)
     bat_charge_w = int(abs(raw_pbattery)) if raw_pbattery < 0 else 0
     bat_discharge_w = int(raw_pbattery) if raw_pbattery > 0 else 0
@@ -753,7 +650,6 @@ def parse_inverter_data(inv, runtime, history, inverter_ip="", inverter_port=DEF
     vbattery = clean_val(runtime.get("vbattery1"), 0.0)
     ibattery = clean_val(runtime.get("ibattery1"), 0.0)
 
-    # Grid metrics: positive indicates export to grid, negative indicates import from grid.
     active_power = clean_val(runtime.get("active_power"), None)
     if active_power is not None:
         signed_grid_w = int(active_power)
@@ -949,7 +845,6 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
     while True:
         inv = None
         try:
-            # Direct connect when we have a working active_host and haven't failed repeatedly
             if active_host and (strict_host or consecutive_conn_failures < 2):
                 logger.info(f"Connecting to GoodWe inverter at {active_host}:{active_port}...")
                 inv = await try_connect_inverter(
@@ -975,7 +870,6 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
                     else:
                         logger.info("Starting GoodWe inverter LAN auto-discovery...")
 
-                    # Try fast cached reconnect before writing offline "Searching LAN..." status
                     cache_prev = load_endpoint_cache()
                     cached_ip = cache_prev.get("ip", "")
                     cached_port = int(cache_prev.get("port", port) or port)
@@ -1008,7 +902,6 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
 
                     if not is_auto_mode and host.strip() != found_ip:
                         logger.info(f"Inverter IP changed: {host.strip()} -> {found_ip}")
-                        maybe_upgrade_legacy_user_service(host.strip())
                         is_auto_mode = True
                         host = "auto"
 
@@ -1016,7 +909,6 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
                     active_port = found_port
                     active_family = cache.get("family") or None
 
-            # Ensure generous retries/timeout on the connected protocol for high-RTT Wi-Fi dongles
             if hasattr(inv, "_protocol") and inv._protocol is not None:
                 inv._protocol.timeout = 3
                 inv._protocol.retries = 3
@@ -1030,7 +922,6 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
             consecutive_read_errors = 0
             while True:
                 try:
-                    # 12s ceiling accommodates 4 register blocks x retries over ~1s Wi-Fi RTT
                     runtime = await asyncio.wait_for(inv.read_runtime_data(), timeout=12.0)
                     consecutive_read_errors = 0
 
@@ -1050,7 +941,7 @@ async def run_poller(host, port, interval, output_file, target_serial="", target
                     logger.warning(f"Read runtime data timeout ({consecutive_read_errors}/3) at {active_host}")
                     if consecutive_read_errors >= 3:
                         write_offline_status(dest_path, "Inverter Read Timeout — Reconnecting...", active_host)
-                        consecutive_conn_failures = 2  # Trigger discovery check immediately if IP moved
+                        consecutive_conn_failures = 2
                         break
                 except Exception as e:
                     consecutive_read_errors += 1
@@ -1090,28 +981,14 @@ def main():
         default=STRICT_HOST,
         help="Disable fallback LAN auto-discovery when --host is unreachable",
     )
-    parser.add_argument(
-        "--auto-venv",
-        action="store_true",
-        help="Automatically create ~/.cache/goodwe-solar-venv and install 'goodwe' if missing",
-    )
-    parser.add_argument(
-        "--install-service",
-        action="store_true",
-        help="Install/update and enable ~/.config/systemd/user/goodwe-solar.service with auto-discovery",
-    )
     parser.add_argument("--discover", action="store_true", help="Discover inverter IP on LAN, print JSON, and exit")
     parser.add_argument("--once", action="store_true", help="Fetch telemetry once and exit")
 
     args = parser.parse_args()
 
-    if args.install_service:
-        install_systemd_user_service(args.host, args.port, args.interval, args.output)
-        return
-
     if args.discover:
         async def _do_discover():
-            inv, ip_str, found_port, cache = await discover_inverter(
+            inv, _ip_str, _found_port, cache = await discover_inverter(
                 hint_host=args.host,
                 port=args.port,
                 target_serial=args.serial,
@@ -1137,7 +1014,7 @@ def main():
             )
             if not inv:
                 raise goodwe.InverterError("Unable to locate or connect to GoodWe inverter on LAN")
-            runtime = await asyncio.wait_for(inv.read_runtime_data(), timeout=8.0)
+            runtime = await asyncio.wait_for(inv.read_runtime_data(), timeout=12.0)
             data, _sample_added = parse_inverter_data(
                 inv, runtime, history, inverter_ip=ip_str, inverter_port=found_port
             )

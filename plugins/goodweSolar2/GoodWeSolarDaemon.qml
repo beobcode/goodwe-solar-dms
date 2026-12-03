@@ -9,6 +9,8 @@ PluginComponent {
     id: root
 
     property var popoutService: null
+    property int lastExternalTimestamp: 0
+    property bool missingDependency: false
 
     readonly property bool autoManagePoller: pluginData?.autoManagePoller ?? true
     readonly property string configuredHost: {
@@ -45,7 +47,6 @@ PluginComponent {
         const args = [
             "python3",
             root.pollerScriptPath,
-            "--auto-venv",
             "--host",
             root.configuredHost
         ];
@@ -55,31 +56,29 @@ PluginComponent {
         return args;
     }
 
-    function isExternalPollerFresh() {
+    function updateExternalTimestamp() {
         try {
-            cacheProbeView.reload();
             const raw = cacheProbeView.text();
-            if (!raw || !raw.trim()) return false;
+            if (!raw || !raw.trim()) return;
             const parsed = JSON.parse(raw);
-            const ts = parsed.timestamp || 0;
-            const nowSec = Math.floor(Date.now() / 1000);
-            return ts > 0 && (nowSec - ts) < 18;
+            root.lastExternalTimestamp = parsed.timestamp || 0;
         } catch (e) {
-            return false;
         }
     }
 
+    function isExternalPollerFresh() {
+        const nowSec = Math.floor(Date.now() / 1000);
+        return root.lastExternalTimestamp > 0 && (nowSec - root.lastExternalTimestamp) < 20;
+    }
+
     function ensurePollerRunning() {
-        if (!root.autoManagePoller) {
+        if (!root.autoManagePoller || root.missingDependency) {
             if (pollerProc.running) {
                 pollerProc.running = false;
             }
             return;
         }
-        if (pollerProc.running) {
-            return;
-        }
-        if (root.isExternalPollerFresh()) {
+        if (pollerProc.running || root.isExternalPollerFresh()) {
             return;
         }
         if (root.pollerScriptPath.length > 0) {
@@ -89,6 +88,7 @@ PluginComponent {
     }
 
     function restartManagedPoller() {
+        root.missingDependency = false;
         if (pollerProc.running) {
             restartTimer.restart();
             pollerProc.running = false;
@@ -100,7 +100,9 @@ PluginComponent {
     FileView {
         id: cacheProbeView
         path: root.cacheFilePath
-        blockLoading: false
+        watchChanges: true
+        onLoaded: root.updateExternalTimestamp()
+        onFileChanged: cacheProbeView.reload()
     }
 
     Process {
@@ -109,6 +111,11 @@ PluginComponent {
         running: false
 
         onExited: (exitCode) => {
+            if (exitCode === 2) {
+                root.missingDependency = true;
+                ToastService?.showInfo("GoodWe Solar", "Install python-goodwe to enable local inverter polling.");
+                return;
+            }
             if (root.autoManagePoller && exitCode !== 0) {
                 watchdogTimer.restart();
             }
@@ -133,13 +140,14 @@ PluginComponent {
 
     Timer {
         id: watchdogTimer
-        interval: 25000
+        interval: 60000
         repeat: true
-        running: root.autoManagePoller
+        running: root.autoManagePoller && !root.missingDependency
         onTriggered: root.ensurePollerRunning()
     }
 
     onAutoManagePollerChanged: {
+        root.missingDependency = false;
         if (!root.autoManagePoller && pollerProc.running) {
             pollerProc.running = false;
         } else if (root.autoManagePoller) {
