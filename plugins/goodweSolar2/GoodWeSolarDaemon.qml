@@ -10,12 +10,12 @@ PluginComponent {
 
     property var popoutService: null
 
-    readonly property bool autoManagePoller: pluginData.autoManagePoller ?? true
+    readonly property bool autoManagePoller: pluginData?.autoManagePoller ?? true
     readonly property string configuredHost: {
-        const h = (pluginData.inverterHost || "").trim();
+        const h = (pluginData?.inverterHost || "").trim();
         return h.length > 0 ? h : "auto";
     }
-    readonly property string customCachePath: (pluginData.cacheFilePath || "").trim()
+    readonly property string customCachePath: (pluginData?.cacheFilePath || "").trim()
 
     readonly property string cacheFilePath: {
         if (root.customCachePath.length > 0) {

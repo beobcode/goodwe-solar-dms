@@ -43,8 +43,14 @@
     "icon": "solar_power",
     "settings": "./GoodWeSolarSettings.qml",
     "requires_dms": ">=2.0.0",
+    "dependencies": [
+        "python3",
+        "python-goodwe"
+    ],
     "permissions": [
         "settings_read",
-        "settings_write"
+        "settings_write",
+        "process",
+        "network"
     ]
 }
