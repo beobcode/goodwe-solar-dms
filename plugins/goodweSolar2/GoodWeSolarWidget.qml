@@ -638,7 +638,7 @@ PluginComponent {
                     spacing: Theme.spacingS
 
                     StyledText {
-                        text: root.inverterIp ? `IP: ${root.inverterIp} • Serial: ${root.inverterSerial || "N/A"}` : `Serial: ${root.inverterSerial || "N/A"}`
+                        text: root.inverterIp ? `IP: ${root.inverterIp}` : root.inverterModel
                         font.pixelSize: Theme.fontSizeXSmall
                         color: Theme.surfaceVariantText
                     }

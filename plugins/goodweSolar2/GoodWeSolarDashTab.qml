@@ -296,6 +296,7 @@ DashTabComponent {
 
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         Layout.alignment: Qt.AlignVCenter
                         spacing: Theme.spacingXXS
 
@@ -327,6 +328,8 @@ DashTabComponent {
                         }
 
                         StyledText {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
                             text: {
                                 if (!root.isOnline) {
                                     if (root.faultSummary && root.faultSummary !== "System Normal") {
@@ -337,7 +340,6 @@ DashTabComponent {
                                 const parts = [];
                                 if (root.inverterModel) parts.push(root.inverterModel);
                                 if (root.inverterIp) parts.push(root.inverterIp);
-                                if (root.inverterSerial) parts.push(`S/N: ${root.inverterSerial}`);
                                 if (root.lastUpdated) parts.push(`Updated ${root.lastUpdated}`);
                                 return parts.join(" • ");
                             }
