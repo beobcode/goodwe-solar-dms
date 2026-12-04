@@ -12,7 +12,7 @@ Real-time local monitoring for GoodWe inverters with battery storage, designed f
 - **Built-in Supervised Poller Daemon**: Ships with an integrated DMS background daemon (`GoodWeSolarDaemon.qml`) that automatically runs and supervises `poller.py` when no external `systemd --user` service is active.
 - **Direct Local Polling**: Queries your inverter over LAN every 3 seconds with zero cloud delay, no tokens, and complete immunity to SEMS+ portal outages.
 - **DankBar Status Bar Pill**: Compact display of solar generation (`☀️ 2.12 kW`), battery SoC (`🔋 100%`), and daily yield.
-- **Modular Customizable Solar Dashboard (`DashWidgetGrid`)**: Enter DankDash **Edit Mode** to drag-and-reorder, resize (`1×1` up to `4×4`), remove, tune per-tile colors/series, or add optional diagnostic widgets (*PV Strings Split*, *Battery Telemetry*, *Inverter & Grid Diagnostics*)—just like DMS's built-in Weather tab. Users without a battery can remove battery tiles in one click.
+- **Modular Customizable Solar Dashboard (`DashWidgetGrid`)**: Enter DankDash **Edit Mode** to drag-and-reorder, resize (`1×1` up to `4×4`), remove, tune per-tile colors/series, or add optional diagnostic widgets (*Battery Telemetry*, *Inverter & Grid Diagnostics*)—just like DMS's built-in Weather tab. Users without a battery can remove battery tiles in one click.
 - **Customizable Overview Card (`1×1` to `4×3`)**: Adapts from a compact `1×1` micro-stat up to a `4×3` chart card, with Edit-mode Tune toggles for *Show Battery*, *Show Generation Curve*, *Show Flow Breakdown*, *Show Daily Yield Badge*, and *Tone*.
 - **4-Series Intra-day Canvas Graph**:
   - Solar PV generation (`Theme.warning`)

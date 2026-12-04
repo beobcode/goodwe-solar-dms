@@ -325,7 +325,7 @@ DashTabComponent {
                 maxH: 2,
                 options: [
                     DashRegistry.toneOption(),
-                    DashRegistry.toggle("showStrings", "Show PV1/PV2 Split", true)
+                    DashRegistry.toggle("showLifetime", "Show Lifetime Total", true)
                 ]
             },
             {
@@ -431,20 +431,6 @@ DashTabComponent {
                         { "value": "load", "text": "Home Consumption" }
                     ])
                 ]
-            },
-            {
-                id: "pvStrings",
-                text: "PV Strings (PV1 / PV2)",
-                icon: "solar_power",
-                component: pvStringsWidget,
-                w: 2,
-                h: 1,
-                minW: 1,
-                minH: 1,
-                maxW: 4,
-                maxH: 2,
-                options: [DashRegistry.toneOption()],
-                enabled: false
             },
             {
                 id: "batteryHealth",
@@ -635,7 +621,7 @@ DashTabComponent {
             id: pvCard
             property var widgetOptions: ({})
             readonly property bool isTall: (widgetOptions.h ?? 1) >= 2
-            readonly property bool showStrings: widgetOptions.showStrings ?? true
+            readonly property bool showLifetime: widgetOptions.showLifetime ?? true
 
             tone: widgetOptions.tone ?? ""
             clipContent: true
@@ -681,9 +667,9 @@ DashTabComponent {
                 }
 
                 StyledText {
-                    visible: pvCard.showStrings && !pvCard.isTall
+                    visible: pvCard.showLifetime && !pvCard.isTall
                     Layout.fillWidth: true
-                    text: (root.pv1PowerW > 0 || root.pv2PowerW > 0) ? `PV1 ${root.pv1PowerW}W • PV2 ${root.pv2PowerW}W` : (root.isOnline ? "Standby" : "Offline")
+                    text: root.isOnline ? `Lifetime ${root.eTotalPvKwh} kWh` : "Offline"
                     font.pixelSize: Theme.fontSizeXSmall
                     color: pvCard.mutedColor
                     elide: Text.ElideRight
@@ -694,45 +680,51 @@ DashTabComponent {
                     Layout.fillWidth: true
                     spacing: Theme.spacingXS
 
-                    Repeater {
-                        model: [
-                            { name: "PV1", watts: root.pv1PowerW },
-                            { name: "PV2", watts: root.pv2PowerW }
-                        ]
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: Theme.iconSizeLarge
+                        radius: Theme.cornerRadius
+                        color: pvCard.chipColor
 
-                        ColumnLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                StyledText {
-                                    text: modelData.name
-                                    font.pixelSize: Theme.fontSizeXSmall
-                                    color: pvCard.mutedColor
-                                }
-                                Item { Layout.fillWidth: true }
-                                StyledText {
-                                    text: `${modelData.watts} W`
-                                    font.pixelSize: Theme.fontSizeXSmall
-                                    font.weight: Font.Bold
-                                    color: pvCard.contentColor
-                                }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingXS
+                            StyledText {
+                                text: "Today"
+                                font.pixelSize: Theme.fontSizeXSmall
+                                color: pvCard.mutedColor
                             }
+                            Item { Layout.fillWidth: true }
+                            StyledText {
+                                text: `${root.eDayPvKwh} kWh`
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Bold
+                                color: Theme.warning
+                            }
+                        }
+                    }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                height: Theme.spacingXS
-                                radius: height / 2
-                                color: pvCard.chipColor
+                    Rectangle {
+                        visible: pvCard.showLifetime
+                        Layout.fillWidth: true
+                        height: Theme.iconSizeLarge
+                        radius: Theme.cornerRadius
+                        color: pvCard.chipColor
 
-                                Rectangle {
-                                    width: parent.width * Math.min(1, modelData.watts / Math.max(1000, root.pvPowerW))
-                                    height: parent.height
-                                    radius: height / 2
-                                    color: Theme.warning
-                                }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingXS
+                            StyledText {
+                                text: "Lifetime"
+                                font.pixelSize: Theme.fontSizeXSmall
+                                color: pvCard.mutedColor
+                            }
+                            Item { Layout.fillWidth: true }
+                            StyledText {
+                                text: `${root.eTotalPvKwh} kWh`
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Bold
+                                color: pvCard.contentColor
                             }
                         }
                     }
@@ -1439,60 +1431,7 @@ DashTabComponent {
     }
 
     // =========================================================================
-    // 9. Optional Add-Menu Tile: PV Strings Split
-    // =========================================================================
-    Component {
-        id: pvStringsWidget
-
-        Card {
-            id: strCard
-            property var widgetOptions: ({})
-            tone: widgetOptions.tone ?? ""
-            title: "PV Strings"
-            clipContent: true
-
-            RowLayout {
-                anchors.fill: parent
-                spacing: Theme.spacingS
-
-                Repeater {
-                    model: [
-                        { label: "String 1 (PV1)", watts: root.pv1PowerW },
-                        { label: "String 2 (PV2)", watts: root.pv2PowerW }
-                    ]
-
-                    Rectangle {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: Theme.cornerRadius
-                        color: strCard.chipColor
-
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 2
-                            StyledText {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.label
-                                font.pixelSize: Theme.fontSizeXSmall
-                                color: strCard.mutedColor
-                            }
-                            StyledText {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.formatWatts(modelData.watts)
-                                font.pixelSize: Theme.fontSizeMedium
-                                font.weight: Font.Bold
-                                color: modelData.watts > 0 ? Theme.warning : strCard.contentColor
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // =========================================================================
-    // 10. Optional Add-Menu Tile: Battery Telemetry
+    // 9. Optional Add-Menu Tile: Battery Telemetry
     // =========================================================================
     Component {
         id: batteryHealthWidget
