@@ -12,12 +12,13 @@ Real-time local monitoring for GoodWe inverters with battery storage, designed f
 - **Built-in Supervised Poller Daemon**: Ships with an integrated DMS background daemon (`GoodWeSolarDaemon.qml`) that automatically runs and supervises `poller.py` when no external `systemd --user` service is active.
 - **Direct Local Polling**: Queries your inverter over LAN every 3 seconds with zero cloud delay, no tokens, and complete immunity to SEMS+ portal outages.
 - **DankBar Status Bar Pill**: Compact display of solar generation (`☀️ 2.12 kW`), battery SoC (`🔋 100%`), and daily yield.
-- **Dedicated Solar Dashboard Tab & Overview Card**: Full DankDash tab and resizable overview card showing live power flows (`PV`, `Battery`, `House`, `Grid`), inverter/battery temperatures, active inverter IP, and a 7-day generation bar chart.
+- **Modular Customizable Solar Dashboard (`DashWidgetGrid`)**: Enter DankDash **Edit Mode** to drag-and-reorder, resize (`1×1` up to `4×4`), remove, tune per-tile colors/series, or add optional diagnostic widgets (*PV Strings Split*, *Battery Telemetry*, *Inverter & Grid Diagnostics*)—just like DMS's built-in Weather tab. Users without a battery can remove battery tiles in one click.
+- **Customizable Overview Card (`1×1` to `4×3`)**: Adapts from a compact `1×1` micro-stat up to a `4×3` chart card, with Edit-mode Tune toggles for *Show Battery*, *Show Generation Curve*, *Show Flow Breakdown*, *Show Daily Yield Badge*, and *Tone*.
 - **4-Series Intra-day Canvas Graph**:
   - Solar PV generation (`Theme.warning`)
   - Home consumption / load (`Theme.secondary`)
   - Grid import/export (`Theme.info` with dynamic zero datum)
-  - Battery SoC % (`Theme.success` mapped to 0–100% right Y-axis)
+  - Battery SoC % (`Theme.success` mapped to 0–100% right Y-axis) — each individually toggleable per tile!
 - **Control Center & Desktop Widget Card**: Expandable Control Center tile with one-click SEMS Portal launcher, plus a standalone desktop overlay card (`goodweSolarDesktop`).
 - **Fault & Health Alarms**: Instant visual indicators for inverter faults, battery warnings, or connection/discovery status.
 

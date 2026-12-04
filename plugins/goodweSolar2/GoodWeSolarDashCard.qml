@@ -13,8 +13,14 @@ DashCardComponent {
     id: root
 
     clickable: true
-    opensTab: false
+    opensTab: true
     tone: options.tone ?? ""
+
+    // Edit-mode customizable card options
+    readonly property bool optShowBattery: options.showBattery ?? true
+    readonly property bool optShowSparkline: options.showSparkline ?? true
+    readonly property bool optShowPowerChips: options.showPowerChips ?? true
+    readonly property bool optShowDailyYield: options.showDailyYield ?? true
 
     // Telemetry state
     property bool isOnline: false
@@ -40,7 +46,11 @@ DashCardComponent {
     property string semsPortalUrl: pluginData.portalUrl || "https://au-semsplus.goodwe.com/"
     property int lastTelemetryTimestamp: 0
 
-    readonly property bool isCompact: height < (DashMetrics.gridRowUnit + DashMetrics.gridGap)
+    // Responsive size breakpoints across 1x1 .. 4x3
+    readonly property bool isSingleRow: height < (DashMetrics.gridRowUnit * 1.5)
+    readonly property bool isSingleCol: width < (DashMetrics.gridRowUnit * 1.6)
+    readonly property bool isMicro: isSingleRow && isSingleCol
+    readonly property bool isWideBanner: isSingleRow && width >= (DashMetrics.gridRowUnit * 2.6)
 
     readonly property string cacheFilePath: {
         if (pluginData.cacheFilePath && pluginData.cacheFilePath.trim().length > 0) {
@@ -128,7 +138,6 @@ DashCardComponent {
             if (hData.history_pv) root.historyPv = hData.history_pv;
             if (hData.history_load) root.historyLoad = hData.history_load;
         } catch (e) {
-            // Ignore parse errors on partial writes
         }
     }
 
@@ -147,8 +156,6 @@ DashCardComponent {
             root.checkStaleness();
         }
     }
-
-    onClicked: Qt.openUrlExternally(root.semsPortalUrl)
 
     Timer {
         id: stalenessTimer
@@ -174,10 +181,56 @@ DashCardComponent {
         onFileChanged: if (root.live) historyFileView.reload()
     }
 
-    // Compact Layout (single-row or narrow cards)
+    // 1. Micro 1x1 Square Layout
     ColumnLayout {
         anchors.fill: parent
-        visible: root.isCompact
+        visible: root.isMicro
+        spacing: Theme.spacingXXS
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacingXXS
+
+            DIcon {
+                name: root.hasFault ? "error" : "solar_power"
+                size: Theme.iconSizeSmall
+                color: root.hasFault ? Theme.error : (root.isOnline ? Theme.warning : root.mutedColor)
+            }
+            StyledText {
+                Layout.fillWidth: true
+                text: "Solar"
+                font.pixelSize: Theme.fontSizeXSmall
+                font.weight: Font.Bold
+                color: root.mutedColor
+                elide: Text.ElideRight
+            }
+        }
+
+        Item { Layout.fillHeight: true }
+
+        StyledText {
+            Layout.fillWidth: true
+            text: root.isOnline ? root.formatWatts(root.pvPowerW) : "Offline"
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Font.Bold
+            color: root.pvPowerW > 500 ? Theme.warning : root.contentColor
+            elide: Text.ElideRight
+        }
+
+        StyledText {
+            Layout.fillWidth: true
+            visible: root.optShowBattery || root.optShowDailyYield
+            text: root.optShowBattery ? `Bat ${root.batterySoc}%` : `${root.eDayPvKwh} kWh`
+            font.pixelSize: Theme.fontSizeXSmall
+            color: root.mutedColor
+            elide: Text.ElideRight
+        }
+    }
+
+    // 2. Single-Row Banner Layout (2x1, 3x1, 4x1)
+    ColumnLayout {
+        anchors.fill: parent
+        visible: root.isSingleRow && !root.isMicro
         spacing: Theme.spacingXS
 
         RowLayout {
@@ -203,7 +256,7 @@ DashCardComponent {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-                visible: root.isOnline
+                visible: root.isOnline && root.optShowDailyYield
                 height: Theme.iconSizeSmall + Theme.spacingXXS
                 width: compactYieldRow.implicitWidth + Theme.spacingS * 2
                 radius: Theme.cornerRadius / 2
@@ -232,6 +285,7 @@ DashCardComponent {
 
         RowLayout {
             Layout.fillWidth: true
+            spacing: Theme.spacingM
 
             StyledText {
                 text: root.isOnline ? root.formatWatts(root.pvPowerW) : "Offline"
@@ -240,9 +294,22 @@ DashCardComponent {
                 color: root.pvPowerW > 500 ? Theme.warning : root.contentColor
             }
 
-            Item { Layout.fillWidth: true }
+            StyledText {
+                visible: root.isWideBanner && root.isOnline
+                text: `Load ${root.formatWatts(root.houseConsumptionW)} • Grid ${root.gridPowerW >= 0 ? "+" : "-"}${root.formatWatts(root.gridPowerW)}`
+                font.pixelSize: Theme.fontSizeXSmall
+                color: root.mutedColor
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+
+            Item {
+                visible: !root.isWideBanner
+                Layout.fillWidth: true
+            }
 
             Row {
+                visible: root.optShowBattery
                 spacing: Theme.spacingXXS
                 DIcon {
                     name: root.getBatteryIcon(root.batterySoc, root.batteryChargeW > 0)
@@ -261,13 +328,13 @@ DashCardComponent {
         }
     }
 
-    // Standard Layout (2x2 or larger overview cards)
+    // 3. Multi-Row Card Layout (1x2, 2x2, 3x2, 4x2, 4x3)
     ColumnLayout {
         anchors.fill: parent
-        visible: !root.isCompact
+        visible: !root.isSingleRow
         spacing: Theme.spacingXS
 
-        // 1. Top Header: Title & Today's Yield Badge
+        // Header
         RowLayout {
             Layout.fillWidth: true
 
@@ -280,7 +347,7 @@ DashCardComponent {
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 StyledText {
-                    text: "GoodWe Solar"
+                    text: root.isSingleCol ? "Solar" : "GoodWe Solar"
                     font.pixelSize: Theme.fontSizeMedium
                     font.weight: Font.Bold
                     color: root.hasFault ? Theme.error : root.contentColor
@@ -291,7 +358,7 @@ DashCardComponent {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-                visible: root.isOnline
+                visible: root.isOnline && root.optShowDailyYield && !root.isSingleCol
                 height: Theme.iconSizeMedium + Theme.spacingXXS
                 width: yieldRow.implicitWidth + Theme.spacingS * 2
                 radius: Theme.cornerRadius / 2
@@ -316,31 +383,9 @@ DashCardComponent {
                     }
                 }
             }
-
-            Rectangle {
-                height: Theme.iconSizeMedium + Theme.spacingXXS
-                width: Theme.iconSizeMedium + Theme.spacingXXS
-                radius: Theme.cornerRadius / 2
-                color: cardPortalMouse.containsMouse ? root.chipColor : "transparent"
-
-                DIcon {
-                    name: "open_in_new"
-                    size: Theme.iconSizeSmall - Theme.spacingXXS
-                    color: cardPortalMouse.containsMouse ? root.accentColor : root.mutedColor
-                    anchors.centerIn: parent
-                }
-
-                MouseArea {
-                    id: cardPortalMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Qt.openUrlExternally(root.semsPortalUrl)
-                }
-            }
         }
 
-        // 2. Main Generation & Battery Row
+        // Main Generation & Battery Row
         RowLayout {
             Layout.fillWidth: true
 
@@ -348,7 +393,7 @@ DashCardComponent {
                 spacing: 0
                 StyledText {
                     text: root.isOnline ? root.formatWatts(root.pvPowerW) : "Offline"
-                    font.pixelSize: Theme.fontSizeXLarge
+                    font.pixelSize: root.isSingleCol ? Theme.fontSizeLarge : Theme.fontSizeXLarge
                     font.weight: Font.Bold
                     color: root.pvPowerW > 500 ? Theme.warning : root.contentColor
                 }
@@ -363,6 +408,7 @@ DashCardComponent {
             Item { Layout.fillWidth: true }
 
             Row {
+                visible: root.optShowBattery && !root.isSingleCol
                 spacing: Theme.spacingXS
                 DIcon {
                     name: root.getBatteryIcon(root.batterySoc, root.batteryChargeW > 0)
@@ -380,11 +426,17 @@ DashCardComponent {
             }
         }
 
-        // 3. Mini Generation Curve Graph
+        Item {
+            visible: !root.optShowSparkline
+            Layout.fillHeight: true
+        }
+
+        // Mini Generation Curve Graph
         Rectangle {
+            visible: root.optShowSparkline
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: Theme.iconSizeLarge + Theme.spacingS
+            Layout.minimumHeight: Theme.iconSizeLarge
             radius: Theme.cornerRadius / 2
             color: root.chipColor
 
@@ -422,7 +474,7 @@ DashCardComponent {
                         ctx.fillStyle = Qt.rgba(root.contentColor.r, root.contentColor.g, root.contentColor.b, 0.35);
                         ctx.font = `${Theme.fontSizeXSmall}px ${Theme.fontFamily || "sans-serif"}`;
                         ctx.textAlign = "center";
-                        ctx.fillText("Tracking daily curve...", width / 2, height / 2);
+                        ctx.fillText("Tracking curve...", width / 2, height / 2);
                         return;
                     }
 
@@ -433,7 +485,6 @@ DashCardComponent {
                     const n = pvData.length;
                     const stepX = width / Math.max(1, n - 1);
 
-                    // Gradient fill
                     const grad = ctx.createLinearGradient(0, 0, 0, height);
                     grad.addColorStop(0, Qt.rgba(Theme.warning.r, Theme.warning.g, Theme.warning.b, 0.35));
                     grad.addColorStop(1, Qt.rgba(Theme.warning.r, Theme.warning.g, Theme.warning.b, 0.02));
@@ -450,7 +501,6 @@ DashCardComponent {
                     ctx.closePath();
                     ctx.fill();
 
-                    // Solar Line
                     ctx.strokeStyle = Theme.warning;
                     ctx.lineWidth = Theme.spacingXXS;
                     ctx.beginPath();
@@ -464,13 +514,14 @@ DashCardComponent {
             }
         }
 
-        // 4. Power Flows Grid (3 Columns)
+        // Power Flows Breakdown Chips
         RowLayout {
+            visible: root.optShowPowerChips && !root.isSingleCol
             Layout.fillWidth: true
             spacing: Theme.spacingXS
 
-            // Battery Flow Chip
             Rectangle {
+                visible: root.optShowBattery
                 Layout.fillWidth: true
                 height: Theme.iconSizeMedium + Theme.spacingS
                 radius: Theme.cornerRadius / 2
@@ -495,7 +546,6 @@ DashCardComponent {
                 }
             }
 
-            // Home Load Chip
             Rectangle {
                 Layout.fillWidth: true
                 height: Theme.iconSizeMedium + Theme.spacingS
@@ -521,7 +571,6 @@ DashCardComponent {
                 }
             }
 
-            // Grid Flow Chip
             Rectangle {
                 Layout.fillWidth: true
                 height: Theme.iconSizeMedium + Theme.spacingS

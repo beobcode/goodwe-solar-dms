@@ -2,7 +2,7 @@
     "id": "goodweSolar2",
     "name": "GoodWe Solar & Battery",
     "description": "Real-time local GoodWe inverter telemetry, battery status, power flow, and fault monitor",
-    "version": "1.3.0",
+    "version": "1.4.0-beta.1",
     "author": "Dominik",
     "type": "composite",
     "capabilities": ["daemon", "dankbar-widget", "control-center", "dash-card", "dash-tab", "monitoring"],
@@ -37,6 +37,34 @@
                     { "value": "secondary", "text": "Secondary" },
                     { "value": "tertiary", "text": "Tertiary" }
                 ]
+            },
+            {
+                "key": "showBattery",
+                "text": "Show Battery",
+                "description": "Display battery percentage and charge/discharge flow on the overview card",
+                "type": "toggle",
+                "def": true
+            },
+            {
+                "key": "showSparkline",
+                "text": "Show Generation Curve",
+                "description": "Display the intraday solar generation graph on 2x2 or larger cards",
+                "type": "toggle",
+                "def": true
+            },
+            {
+                "key": "showPowerChips",
+                "text": "Show Flow Breakdown",
+                "description": "Display Battery, Home Load, and Grid flow chips along the bottom",
+                "type": "toggle",
+                "def": true
+            },
+            {
+                "key": "showDailyYield",
+                "text": "Show Daily Yield Badge",
+                "description": "Display today's total kWh generated in the card header",
+                "type": "toggle",
+                "def": true
             }
         ]
     },
