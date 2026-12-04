@@ -143,6 +143,30 @@ systemctl --user enable --now goodwe-solar.service
 
 ---
 
+## Customizing the Solar Dashboard (Edit Mode)
+
+1. Open **DankDash** and select the **Solar** tab.
+2. Click the **3-dot menu (`⋮`)** → **Edit**:
+   - **Move & Resize**: Drag any tile to rearrange, or drag its bottom-right handle to resize (`System Status` `3×1`–`4×2`, metric cards `1×1`–`2×2`, charts up to `4×4`).
+   - **Tune (`⚙️`) Per Tile**: Click the sliders icon on any tile to customize its color **Tone**, toggle individual chart series (*PV*, *Load*, *Grid*, *SoC%*), or switch the 7-day history metric (*PV + Export*, *PV Only*, *Grid Export*, *Home Consumption*).
+   - **Add / Remove Widgets**: Remove any tile (e.g., remove **Battery Storage** on string-only solar setups) or click **+ Add widget** to place optional **Battery Telemetry** and **Inverter & Grid Diagnostics** cards.
+3. On the **Overview** tab, enter **Edit** mode and click **Tune (`⚙️`)** on the **GoodWe Solar** overview card to customize *Tone*, *Show Battery*, *Show Generation Curve*, *Show Flow Breakdown*, and *Show Daily Yield Badge*.
+
+---
+
+## Release Notes
+
+- **v1.4.0**:
+  - Converted the **Solar** dashboard tab to DMS's native `DashWidgetGrid` so every card can be moved, resized, tuned, added, or removed in Edit Mode.
+  - Added optional **Battery Telemetry** and **Inverter & Grid Diagnostics** drawer widgets, single-array Solar PV card refinements, and `cardOnly` Edit-mode Tune options on the **Overview** card (`1×1` to `4×3`).
+  - Added MIT `LICENSE` file and updated dashboard preview screenshot.
+- **v1.3.0**:
+  - Added 4-tier automatic LAN inverter IP discovery (`--host auto` default) with endpoint/MAC caching so DHCP IP changes after router restarts self-heal automatically.
+  - Added built-in `GoodWeSolarDaemon` background supervisor so DMS manages `poller.py` out-of-the-box without requiring manual service setup.
+
+---
+
 ## License
 
-MIT
+[MIT](LICENSE)
+
