@@ -302,7 +302,7 @@ DashTabComponent {
                 component: heroWidget,
                 w: 4,
                 h: 1,
-                minW: 2,
+                minW: 3,
                 minH: 1,
                 maxW: 4,
                 maxH: 2,
