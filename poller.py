@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import select
+import shutil
 import socket
 import struct
 import subprocess
@@ -34,44 +35,101 @@ logging.basicConfig(
 logger = logging.getLogger("goodwe_poller")
 
 
+def _try_attach_venv_site_packages(venv_roots):
+    """Attach pure-Python 'goodwe' from an existing virtualenv across Python 3.x upgrades."""
+    candidates = []
+    for root in venv_roots:
+        lib_dir = root / "lib"
+        if not lib_dir.is_dir():
+            continue
+        for sp in lib_dir.glob("python*/site-packages"):
+            if (sp / "goodwe" / "__init__.py").is_file():
+                ver_part = sp.parent.name.replace("python", "")
+                ver_tuple = tuple(int(p) for p in ver_part.split(".") if p.isdigit())
+                candidates.append((ver_tuple, sp))
+
+    for _ver, sp in sorted(candidates, key=lambda item: item[0], reverse=True):
+        sp_str = str(sp)
+        if sp_str not in sys.path:
+            sys.path.insert(0, sp_str)
+        try:
+            import goodwe as _gw  # noqa: F401
+            return True
+        except Exception:
+            if sp_str in sys.path:
+                sys.path.remove(sp_str)
+    return False
+
+
 def _bootstrap_goodwe_env():
-    """Ensure 'goodwe' is importable, re-execing into an existing local virtualenv if present."""
+    """Ensure 'goodwe' is importable across system Python, local virtualenvs, and Python upgrades."""
     try:
         import goodwe as _gw  # noqa: F401
         return
     except ImportError:
         pass
 
-    if os.environ.get("_GOODWE_BOOTSTRAPPED") == "1":
-        print(
-            "Error: 'goodwe' Python library is required. Install 'python-goodwe' "
-            "or 'pip install goodwe' in a local .venv.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
     script_path = Path(__file__).resolve()
-    candidates = [
-        script_path.parent / ".venv" / "bin" / "python3",
-        script_path.parent.parent.parent / ".venv" / "bin" / "python3",
-        _cache_dir / "goodwe-solar-venv" / "bin" / "python3",
-        Path.home() / "Projects" / "goodwe-solar-dms" / ".venv" / "bin" / "python3",
-    ]
+    venv_roots = []
+    for root in (
+        Path(sys.prefix),
+        script_path.parent / ".venv",
+        script_path.parent.parent.parent / ".venv",
+        _cache_dir / "goodwe-solar-venv",
+        Path.home() / "Projects" / "goodwe-solar-dms" / ".venv",
+    ):
+        try:
+            resolved = root.resolve()
+        except Exception:
+            resolved = root
+        if resolved not in venv_roots:
+            venv_roots.append(resolved)
 
-    for cand in candidates:
-        if cand.is_file() and os.access(cand, os.X_OK):
+    if os.environ.get("_GOODWE_BOOTSTRAPPED") != "1":
+        py_candidates = []
+        for root in venv_roots:
+            bin_dir = root / "bin"
+            if not bin_dir.is_dir():
+                continue
+            for exe in [bin_dir / "python3", *sorted(bin_dir.glob("python3.*"), reverse=True)]:
+                if exe.is_file() and os.access(exe, os.X_OK) and exe not in py_candidates:
+                    py_candidates.append(exe)
+
+        for py_cand in py_candidates:
             try:
                 chk = subprocess.run(
-                    [str(cand), "-c", "import goodwe"],
+                    [str(py_cand), "-c", "import goodwe"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=5,
                 )
                 if chk.returncode == 0:
                     os.environ["_GOODWE_BOOTSTRAPPED"] = "1"
-                    os.execv(str(cand), [str(cand), *sys.argv])
+                    os.execv(str(py_cand), [str(py_cand), *sys.argv])
             except Exception:
                 continue
+
+    if _try_attach_venv_site_packages(venv_roots):
+        return
+
+    if os.environ.get("_GOODWE_BOOTSTRAPPED") != "1":
+        uv_bin = shutil.which("uv")
+        if uv_bin:
+            try:
+                chk = subprocess.run(
+                    [uv_bin, "run", "--offline", "--no-project", "--with", "goodwe", "python3", "-c", "import goodwe"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8,
+                )
+                if chk.returncode == 0:
+                    os.environ["_GOODWE_BOOTSTRAPPED"] = "1"
+                    os.execv(
+                        uv_bin,
+                        [uv_bin, "run", "--offline", "--no-project", "--with", "goodwe", "python3", str(script_path), *sys.argv[1:]],
+                    )
+            except Exception:
+                pass
 
     print(
         "Error: 'goodwe' library is required. Install your distro package 'python-goodwe' "

@@ -156,6 +156,8 @@ systemctl --user enable --now goodwe-solar.service
 
 ## Release Notes
 
+- **v1.4.1**:
+  - Hardened `poller.py` environment bootstrap so local virtualenvs and `uv` caches remain compatible across system Python minor-version upgrades (e.g. Python `3.10` → `3.13` → `3.14+`) without breaking polling.
 - **v1.4.0**:
   - Converted the **Solar** dashboard tab to DMS's native `DashWidgetGrid` so every card can be moved, resized, tuned, added, or removed in Edit Mode.
   - Added optional **Battery Telemetry** and **Inverter & Grid Diagnostics** drawer widgets, single-array Solar PV card refinements, and `cardOnly` Edit-mode Tune options on the **Overview** card (`1×1` to `4×3`).
